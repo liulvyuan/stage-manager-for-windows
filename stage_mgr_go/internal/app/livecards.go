@@ -52,11 +52,12 @@ func (a *App) liveCards() {
 
 // refreshLiveCards takes a card-sized picture of every window the visible
 // cards show and has the strips draw again as the pictures come in. It
-// pauses while a switch holds the stages, while the overview is out, or
-// while a strip is out of sight: captures would only slow a flight down or
-// ask apps to draw for cards nobody can see.
+// pauses while a switch holds the stages, while the overview is out, while
+// a strip is out of sight, or while a full-screen window is in front:
+// captures would only slow a flight down, ask apps to draw for cards nobody
+// can see, or compete with a game.
 func (a *App) refreshLiveCards() {
-	if !a.ready || a.busy() || a.quitting {
+	if !a.ready || a.busy() || a.quitting || fullscreenForeground() {
 		return
 	}
 	var hs []winapi.HWND
@@ -81,6 +82,26 @@ func (a *App) refreshLiveCards() {
 		return
 	}
 	a.media.refreshLiveCards(hs, a.redraw)
+}
+
+// fullscreenForeground reports whether a full-screen window, such as a game,
+// covers the display it is on. Capturing parked windows then would compete
+// with the game for the GPU and the desktop compositor, which can stutter the
+// pointer or drop a full-screen game to the desktop, so live card refreshes
+// pause while one is in front.
+func fullscreenForeground() bool {
+	fg := winapi.Foreground()
+	if fg == 0 || !winapi.IsWindowVisible(fg) {
+		return false
+	}
+	r := winapi.WindowRect(fg)
+	m := winapi.MonitorInfo(winapi.MonitorFromWindow(fg)).Monitor
+	if r.Empty() || m.Empty() {
+		return false
+	}
+	const tol int32 = 2
+	return r.Left <= m.Left+tol && r.Top <= m.Top+tol &&
+		r.Right >= m.Right-tol && r.Bottom >= m.Bottom-tol
 }
 
 // liveShot is a card-sized picture on its way to the main thread.
