@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	edgeWidth = 2 // pixels at a display's edge that reveal a floating strip
+	edgeWidth = 8 // pixels at a display's edge that reveal a floating strip
 	autoHide  = 700 * time.Millisecond
 )
 
@@ -49,8 +49,10 @@ type strip struct {
 	// previous is the first app of the set the stage last left, whose
 	// card is marked, as the view last found it; "" for none.
 	previous string
-	// line is the list of the windows on the stage (lineup.go).
-	line lineup
+	// line is the list of the windows on the stage (lineup.go), and preview
+	// the live picture of a card under the pointer (preview.go).
+	line    lineup
+	preview cardPreview
 	// near is how far the overview's panel shows as the pointer comes
 	// near it, 0 to 1. The poll measures it everywhere on the display,
 	// where the strip lets the pointer through and so hears nothing of it.
@@ -89,6 +91,8 @@ func newStrip(a *App, d *display) *strip {
 		Content: ui.View(s.view),
 	})
 	s.hwnd = winapi.HWND(s.win.NativeHandle())
+	s.preview.init(s)
+	startLiveCards(s.a)
 	s.win.OnClose(func(e *mygo.CloseEvent) {
 		// Escape closes flyouts; the strip stays.
 		if !a.quitting {
@@ -253,8 +257,11 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		if c := s.a.cardDrag; c != nil && c.aim == aimMove && c.to == s.d {
 			s.lastInside = now
 		}
-		want := now.Sub(s.lastInside) < autoHide || now.Before(s.holdUntil) || s.dragging ||
-			(!s.d.covered && s.d.waiting() > 0 && s.a.ready)
+		// A floating strip is out only while the pointer is at the edge or
+		// on it, or while something keeps it out (a drag, a switch's
+		// landing): with the pointer elsewhere it steps aside even where a
+		// stage window leaves it room, and the edge brings it back.
+		want := now.Sub(s.lastInside) < autoHide || now.Before(s.holdUntil) || s.dragging
 		s.setShown(want)
 		// The window hides only once the slide has stopped. Hidden while
 		// it still moves, the window keeps the frame it asked for waiting
@@ -285,6 +292,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 	s.setClickThrough(!(band || inside || onList || s.dragging || s.holding))
 	s.setJoined(s.a.joinable(s.d, now))
 	s.approach(cur)
+	s.preview.poll(cur, now)
 }
 
 // approach brings the overview's panel in as the pointer nears it, from
@@ -435,6 +443,7 @@ func (s *strip) toPixels(r ui.Rect) winapi.Rect {
 }
 
 func (s *strip) close() {
+	s.preview.close()
 	s.dropThumbs()
 	s.bar.Remove()
 	winapi.Unsubclass(s.hwnd)
