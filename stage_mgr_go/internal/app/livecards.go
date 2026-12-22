@@ -3,8 +3,11 @@ package app
 import (
 	"image"
 	"slices"
+	"strings"
 	"sync"
+	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 )
@@ -52,12 +55,11 @@ func (a *App) liveCards() {
 
 // refreshLiveCards takes a card-sized picture of every window the visible
 // cards show and has the strips draw again as the pictures come in. It
-// pauses while a switch holds the stages, while the overview is out, while
-// a strip is out of sight, or while a full-screen window is in front:
-// captures would only slow a flight down, ask apps to draw for cards nobody
-// can see, or compete with a game.
+// pauses while a switch holds the stages, while the overview is out, or
+// while a strip is out of sight: captures would only slow a flight down or
+// ask apps to draw for cards nobody can see.
 func (a *App) refreshLiveCards() {
-	if !a.ready || a.busy() || a.quitting || fullscreenForeground() {
+	if !a.ready || a.busy() || a.quitting || fullscreenForeground() || gameRunning() {
 		return
 	}
 	var hs []winapi.HWND
@@ -102,6 +104,69 @@ func fullscreenForeground() bool {
 	const tol int32 = 2
 	return r.Left <= m.Left+tol && r.Top <= m.Top+tol &&
 		r.Right >= m.Right-tol && r.Bottom >= m.Bottom-tol
+}
+
+// gameProcNames are the game and anti-cheat processes whose presence pauses
+// live card capture altogether, whether they are full screen, alt-tabbed or
+// still starting: capturing parked windows while they run would compete for
+// the GPU and desktop compositor.
+var gameProcNames = map[string]bool{
+	"valorant.exe":                 true,
+	"valorant-win64-shipping.exe": true,
+	"vgc.exe":                      true,
+	"vgtray.exe":                   true,
+}
+
+var (
+	procCreateToolhelp32Snapshot = syscall.NewLazyDLL("kernel32.dll").NewProc("CreateToolhelp32Snapshot")
+	procProcess32FirstW          = syscall.NewLazyDLL("kernel32.dll").NewProc("Process32FirstW")
+	procProcess32NextW           = syscall.NewLazyDLL("kernel32.dll").NewProc("Process32NextW")
+
+	gameCheckMu      sync.Mutex
+	gameCheckedAt    time.Time
+	gameRunningCache bool
+)
+
+type processEntry32W struct {
+	Size            uint32
+	Usage           uint32
+	ProcessID       uint32
+	DefaultHeapID   uintptr
+	ModuleID        uint32
+	Threads         uint32
+	ParentProcessID uint32
+	PriClassBase    int32
+	Flags           uint32
+	ExeFile         [260]uint16
+}
+
+// gameRunning reports whether VALORANT or its anti-cheat is running. The
+// process list is scanned at most once a second.
+func gameRunning() bool {
+	gameCheckMu.Lock()
+	defer gameCheckMu.Unlock()
+	if time.Since(gameCheckedAt) < time.Second {
+		return gameRunningCache
+	}
+	gameCheckedAt = time.Now()
+	gameRunningCache = scanGameProcesses()
+	return gameRunningCache
+}
+
+func scanGameProcesses() bool {
+	snap, _, _ := procCreateToolhelp32Snapshot.Call(0x2, 0)
+	if snap == 0 || snap == ^uintptr(0) {
+		return false
+	}
+	defer syscall.CloseHandle(syscall.Handle(snap))
+	var e processEntry32W
+	e.Size = uint32(unsafe.Sizeof(e))
+	for ok, _, _ := procProcess32FirstW.Call(snap, uintptr(unsafe.Pointer(&e))); ok != 0; ok, _, _ = procProcess32NextW.Call(snap, uintptr(unsafe.Pointer(&e))) {
+		if gameProcNames[strings.ToLower(syscall.UTF16ToString(e.ExeFile[:]))] {
+			return true
+		}
+	}
+	return false
 }
 
 // liveShot is a card-sized picture on its way to the main thread.
