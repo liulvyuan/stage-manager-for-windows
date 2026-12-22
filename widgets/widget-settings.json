@@ -1,0 +1,41 @@
+{
+  "lyrics": {
+    "visible": true,
+    "opacity": 0.75,
+    "fontSize": 10.5,
+    "radius": -1,
+    "backR": 24,
+    "backG": 24,
+    "backB": 26,
+    "textR": 238,
+    "textG": 238,
+    "textB": 242,
+    "gap": 6
+  },
+  "lyricsqq": {
+    "visible": true,
+    "opacity": 0.75,
+    "fontSize": 10.5,
+    "radius": -1,
+    "backR": 24,
+    "backG": 24,
+    "backB": 26,
+    "textR": 238,
+    "textG": 238,
+    "textB": 242,
+    "gap": 6
+  },
+  "battery": {
+    "visible": true,
+    "opacity": 0.75,
+    "fontSize": 10.5,
+    "radius": -1,
+    "backR": 24,
+    "backG": 24,
+    "backB": 26,
+    "textR": 255,
+    "textG": 255,
+    "textB": 255,
+    "gap": 6
+  }
+}
